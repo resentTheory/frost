@@ -1,4 +1,4 @@
--- FROST HUB (3D White Halo + Winter Visuals + Stretch + FOV + Dynamic FOV + Config)
+-- FROST HUB V2.1 (Fixed Safe Init + 3D Halo + Config)
 local okAll, errAll = pcall(function()
     local Players = game:GetService("Players")
     local Lighting = game:GetService("Lighting")
@@ -9,7 +9,7 @@ local okAll, errAll = pcall(function()
     local SoundService = game:GetService("SoundService")
     local HttpService = game:GetService("HttpService")
 
-    local LP = Players.LocalPlayer
+    local LP = Players.LocalPlayer or Players.PlayerAdded:Wait()
     local Terrain = workspace:FindFirstChildOfClass("Terrain")
     local C, U = Color3.fromRGB, UDim2.new
     local cfgFile = "FrostHub_Cfg.json"
@@ -34,72 +34,27 @@ local okAll, errAll = pcall(function()
     end
 
     local function applyFont(obj, bold)
-        obj.Font = Enum.Font.Roboto
+        obj.Font = Enum.Font.GothamMedium
         pcall(function()
-            obj.FontFace = Font.new(
-                "rbxasset://fonts/families/Montserrat.json",
-                bold and Enum.FontWeight.Bold or Enum.FontWeight.Medium
-            )
+            obj.Font = bold and Enum.Font.GothamBold or Enum.Font.GothamMedium
         end)
     end
 
     local function mk(cls, name, parent)
-        local o = parent:FindFirstChild(name) or Instance.new(cls, parent)
-        o.Name = name
+        local o = parent:FindFirstChild(name)
+        if not o then
+            o = Instance.new(cls)
+            o.Name = name
+            o.Parent = parent
+        end
         return o
     end
 
     local function corner(parent, sx, ox)
-        Instance.new("UICorner", parent).CornerRadius = UDim.new(sx or 0, ox or 0)
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(sx or 0, ox or 0)
+        c.Parent = parent
     end
-
-    -- Исходные настройки мира
-    local origL = {
-        ClockTime = Lighting.ClockTime,
-        Brightness = Lighting.Brightness,
-        Ambient = Lighting.Ambient,
-        OutdoorAmbient = Lighting.OutdoorAmbient,
-        ExposureCompensation = Lighting.ExposureCompensation,
-        FogStart = Lighting.FogStart,
-        FogEnd = Lighting.FogEnd,
-        FogColor = Lighting.FogColor,
-    }
-    local atmo = Lighting:FindFirstChildOfClass("Atmosphere") or mk("Atmosphere", "Frost_Atmo", Lighting)
-    local origA = {
-        Density = atmo.Density,
-        Offset = atmo.Offset,
-        Color = atmo.Color,
-        Decay = atmo.Decay,
-        Glare = atmo.Glare,
-        Haze = atmo.Haze,
-    }
-    local origFOV = workspace.CurrentCamera and workspace.CurrentCamera.FieldOfView or 70
-
-    local bloom = mk("BloomEffect", "Frost_Bloom", Lighting)
-    local cc = mk("ColorCorrectionEffect", "Frost_CC", Lighting)
-    local clouds = Terrain and (Terrain:FindFirstChildOfClass("Clouds") or mk("Clouds", "Frost_Clouds", Terrain))
-
-    -- Коробка снега
-    local pBox = Instance.new("Part", workspace)
-    pBox.Name = "DeltaV4_SnowBox"
-    pBox.Size = Vector3.new(28, 18, 28)
-    pBox.Anchored, pBox.CanCollide, pBox.CanQuery, pBox.CanTouch, pBox.Transparency = true, false, false, false, 1
-
-    local em = Instance.new("ParticleEmitter", pBox)
-    em.LightEmission, em.LightInfluence, em.LockedToPart = 1, 0, false
-    em.Color = ColorSequence.new(C(245, 250, 255), C(190, 225, 255))
-    em.Size = NumberSequence.new(0.24, 0.12)
-    em.Rate = 95
-    em.Lifetime = NumberRange.new(2.5, 4.2)
-    em.Speed = NumberRange.new(4, 7)
-    em.Acceleration = Vector3.new(2.5, -8, 1)
-
-    local ringColors = {
-        { "Ледяной", C(125, 211, 252) },
-        { "Белый", C(245, 250, 255) },
-        { "Фиолетовый", C(167, 139, 250) },
-        { "Бирюзовый", C(45, 212, 191) },
-    }
 
     local st = {
         winter = true,
@@ -121,199 +76,32 @@ local okAll, errAll = pcall(function()
         afk = true,
     }
 
-    -- Автозагрузка конфига
     pcall(function()
         if isfile and readfile and isfile(cfgFile) then
-            local data = HttpService:JSONDecode(readfile(cfgFile))
-            if type(data) == "table" then
-                for k, v in pairs(data) do
-                    if st[k] ~= nil then st[k] = v end
+            local raw = readfile(cfgFile)
+            if raw and #raw > 2 then
+                local data = HttpService:JSONDecode(raw)
+                if type(data) == "table" then
+                    for k, v in pairs(data) do
+                        if st[k] ~= nil then st[k] = v end
+                    end
                 end
             end
         end
     end)
 
-    local charObjs, stateConn = {}, nil
+    -- Создание интерфейса В ПЕРВУЮ ОЧЕРЕДЬ
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "FrostHubUI"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.Parent = guiParent
 
-    local function clearCharObjs()
-        for _, v in ipairs(charObjs) do
-            if v and v.Parent then v:Destroy() end
-        end
-        table.clear(charObjs)
-    end
-
-    -- 3 тонких кольца при прыжке
-    local function spawnJumpRings(pos)
-        local col = ringColors[st.rCol][2]
-        for i = 1, 3 do
-            task.delay((i - 1) * 0.08, function()
-                local p = Instance.new("Part")
-                p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Transparency = true, false, false, false, 1
-                p.Size, p.CFrame, p.Parent = Vector3.new(1.2, 0.05, 1.2), CFrame.new(pos), workspace
-
-                local sg = Instance.new("SurfaceGui", p)
-                sg.Face, sg.LightInfluence, sg.Brightness = Enum.NormalId.Top, 0, 2
-                sg.SizingMode, sg.CanvasSize = Enum.SurfaceGuiSizingMode.FixedSize, Vector2.new(200, 200)
-
-                local fr = Instance.new("Frame", sg)
-                fr.Size, fr.Position, fr.BackgroundTransparency = U(0.9, 0, 0.9, 0), U(0.05, 0, 0.05, 0), 1
-                corner(fr, 1, 0)
-
-                local sk = Instance.new("UIStroke", fr)
-                sk.Thickness, sk.Color, sk.Transparency = 3.5, col, 0.05
-
-                local targetSize = st.rSize * (0.72 + i * 0.14)
-                TweenService:Create(p, TweenInfo.new(0.48, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-                    Size = Vector3.new(targetSize, 0.05, targetSize)
-                }):Play()
-                TweenService:Create(sk, TweenInfo.new(0.48, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-                    Transparency = 1
-                }):Play()
-                task.delay(0.52, function()
-                    if p and p.Parent then p:Destroy() end
-                end)
-            end)
-        end
-    end
-
-    -- Настоящий 3D-нимб из 16 неоновых сегментов
-    local function create3DHalo(char, head)
-        local model = Instance.new("Model", char)
-        model.Name = "Frost_3DHalo"
-
-        local centerCF = head.CFrame * CFrame.new(0, 1.32, 0)
-        local radius = 0.92
-        local segCount = 16
-
-        local hubPart = Instance.new("Part", model)
-        hubPart.Size = Vector3.new(0.1, 0.1, 0.1)
-        hubPart.CFrame = centerCF
-        hubPart.Transparency = 1
-        hubPart.CanCollide, hubPart.CanQuery, hubPart.CanTouch, hubPart.Massless = false, false, false, true
-
-        local light = Instance.new("PointLight", hubPart)
-        light.Color = C(255, 255, 255)
-        light.Range = 7
-        light.Brightness = 0.7
-
-        local headWeld = Instance.new("WeldConstraint", hubPart)
-        headWeld.Part0, headWeld.Part1 = head, hubPart
-
-        for i = 1, segCount do
-            local ang = (i / segCount) * math.pi * 2
-            local seg = Instance.new("Part", model)
-            seg.Material = Enum.Material.Neon
-            seg.Color = C(255, 255, 255)
-            seg.Size = Vector3.new(0.065, 0.065, 0.39)
-            seg.CFrame = centerCF * CFrame.new(math.cos(ang) * radius, 0, math.sin(ang) * radius) * CFrame.Angles(0, -ang, 0)
-            seg.CanCollide, seg.CanQuery, seg.CanTouch, seg.Massless = false, false, false, true
-            seg.CastShadow = false
-
-            local w = Instance.new("WeldConstraint", seg)
-            w.Part0, w.Part1 = hubPart, seg
-        end
-
-        table.insert(charObjs, model)
-    end
-
-    local function setupChar()
-        clearCharObjs()
-        if stateConn then stateConn:Disconnect(); stateConn = nil end
-        local char = LP.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        local head = char and char:FindFirstChild("Head")
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if not root then return end
-
-        if st.trail and st.winter then
-            local a0 = Instance.new("Attachment", root); a0.Position = Vector3.new(0, 0.8, 0)
-            local a1 = Instance.new("Attachment", root); a1.Position = Vector3.new(0, -0.8, 0)
-            local tr = Instance.new("Trail", root)
-            tr.Attachment0, tr.Attachment1, tr.LightEmission, tr.Lifetime = a0, a1, 1, 0.4
-            tr.Color = ColorSequence.new(C(255, 255, 255), C(115, 205, 255))
-            tr.Transparency = NumberSequence.new(0.15, 1)
-            tr.WidthScale = NumberSequence.new(1, 0)
-            table.insert(charObjs, a0)
-            table.insert(charObjs, a1)
-            table.insert(charObjs, tr)
-        end
-
-        if st.halo and head then
-            create3DHalo(char, head)
-        end
-
-        if hum then
-            stateConn = hum.StateChanged:Connect(function(_, new)
-                if st.rings and (new == Enum.HumanoidStateType.Jumping or new == Enum.HumanoidStateType.Landed) and root.Parent then
-                    spawnJumpRings(root.Position - Vector3.new(0, 2.7, 0))
-                end
-            end)
-        end
-    end
-
-    local function applyWinter()
-        st.winter = true
-        Lighting.ClockTime = 11
-        Lighting.Brightness = st.wBr
-        Lighting.ExposureCompensation = 0.2 + (st.wBr - 2.2) * 0.15
-        Lighting.Ambient, Lighting.OutdoorAmbient = C(150, 170, 200), C(190, 210, 240)
-        Lighting.FogStart, Lighting.FogEnd, Lighting.FogColor = 35, 360, C(205, 224, 245)
-
-        atmo.Density, atmo.Offset, atmo.Glare, atmo.Haze = 0.52, 0, 0.2, 10
-        atmo.Color, atmo.Decay = C(205, 224, 245), C(205, 224, 245)
-
-        bloom.Enabled, bloom.Intensity, bloom.Size, bloom.Threshold = true, 0.9, 28, 0.95
-        cc.Enabled, cc.Brightness, cc.Contrast, cc.Saturation, cc.TintColor = true, 0.04, 0.12, 0.05, C(232, 245, 255)
-        if clouds then
-            clouds.Enabled, clouds.Cover, clouds.Density, clouds.Color = true, 0.9, 0.8, C(235, 245, 255)
-        end
-        em.Enabled = st.snow
-        setupChar()
-    end
-
-    local function resetVisuals()
-        st.winter = false
-        for k, v in pairs(origL) do Lighting[k] = v end
-        for k, v in pairs(origA) do atmo[k] = v end
-        bloom.Enabled, cc.Enabled, em.Enabled = false, false, false
-        setupChar()
-    end
-
-    -- Камера: FOV + Dynamic FOV + Stretch
-    local curDyn = 0
-    RunService:BindToRenderStep("FrostHub_Cam", Enum.RenderPriority.Camera.Value + 1, function()
-        local cam = workspace.CurrentCamera
-        if not cam then return end
-        local base = st.fovOn and st.fovVal or origFOV
-        if st.dynFov then
-            local rt = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-            local spd = rt and rt.Velocity.Magnitude or 0
-            curDyn = curDyn + (math.clamp((spd - 17) * (st.dynMax / 36), 0, st.dynMax) - curDyn) * 0.12
-            cam.FieldOfView = base + curDyn
-        elseif st.fovOn then
-            cam.FieldOfView = base
-        end
-        if st.strOn and st.strVal < 1 then
-            cam.CFrame = cam.CFrame * CFrame.new(0, 0, 0, 1, 0, 0, 0, st.strVal, 0, 0, 0, 1)
-        end
-    end)
-
-    local idleConn = LP.Idled:Connect(function()
-        if st.afk then
-            pcall(function()
-                local vu = game:GetService("VirtualUser")
-                vu:CaptureController()
-                vu:ClickButton2(Vector2.new())
-            end)
-        end
-    end)
-
-    -- Интерфейс
-    local gui = Instance.new("ScreenGui", guiParent)
-    gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset = "FrostHubUI", false, true
-
-    local clickSnd = Instance.new("Sound", SoundService)
-    clickSnd.SoundId, clickSnd.Volume = "rbxassetid://6895079853", 0.35
+    local clickSnd = Instance.new("Sound")
+    clickSnd.SoundId = "rbxassetid://6895079853"
+    clickSnd.Volume = 0.35
+    clickSnd.Parent = gui
     local function clk()
         if st.snd then pcall(function() clickSnd:Play() end) end
     end
@@ -456,10 +244,205 @@ local okAll, errAll = pcall(function()
             TweenService:Create(tr, TweenInfo.new(0.16), { BackgroundColor3 = v and C(56, 189, 248) or C(40, 45, 62) }):Play()
             TweenService:Create(kn, TweenInfo.new(0.16), { Position = v and U(1, -17, 0.5, -7) or U(0, 3, 0.5, -7) }):Play()
         end
-        c.MouseButton1Click:Connect(function() clk(); v = not v; upd(); cb(v) end)
+        c.MouseButton1Click:Connect(function() clk(); v = not v; upd(); pcall(cb, v) end)
         return function(nv) v = nv; upd() end
     end
 
     local function sl(par, txt, mn, mx, stp, iv, fmt, ord, cb)
         local c = Instance.new("Frame", par)
-        c.Size, c.BackgroundColor3, c.LayoutOrder = U(1, 
+        c.Size, c.BackgroundColor3, c.LayoutOrder = U(1, -4, 0, 52), C(18, 21, 31), ord
+        corner(c, 0, 10)
+        local l = Instance.new("TextLabel", c)
+        l.Size, l.Position, l.BackgroundTransparency = U(1, -75, 0, 22), U(0, 12, 0, 4), 1
+        l.Text, l.TextColor3, l.TextSize, l.TextXAlignment = txt, C(215, 225, 245), 12, Enum.TextXAlignment.Left
+        applyFont(l, false)
+        local vp = Instance.new("TextLabel", c)
+        vp.Size, vp.Position, vp.BackgroundColor3 = U(0, 48, 0, 18), U(1, -58, 0, 6), C(28, 34, 50)
+        vp.Text, vp.TextColor3, vp.TextSize = fmt(iv), C(125, 211, 252), 11
+        applyFont(vp, true); corner(vp, 0, 5)
+        local tr = Instance.new("Frame", c)
+        tr.Size, tr.Position, tr.BackgroundColor3 = U(1, -24, 0, 6), U(0, 12, 0, 34), C(32, 37, 54)
+        corner(tr, 1, 0)
+        local p0 = (iv - mn) / (mx - mn)
+        local fl = Instance.new("Frame", tr)
+        fl.Size, fl.BackgroundColor3 = U(p0, 0, 1, 0), C(255, 255, 255)
+        corner(fl, 1, 0); Instance.new("UIGradient", fl).Color = ColorSequence.new(C(56, 189, 248), C(139, 92, 246))
+        local th = Instance.new("Frame", tr)
+        th.Size, th.AnchorPoint, th.Position, th.BackgroundColor3 = U(0, 14, 0, 14), Vector2.new(0.5, 0.5), U(p0, 0, 0.5, 0), C(255, 255, 255)
+        corner(th, 1, 0)
+        local function sp(pct)
+            pct = math.clamp(pct, 0, 1)
+            local val = math.clamp(math.floor((mn + pct * (mx - mn) - mn) / stp + 0.5) * stp + mn, mn, mx)
+            local fp = (val - mn) / (mx - mn)
+            fl.Size, th.Position, vp.Text = U(fp, 0, 1, 0), U(fp, 0, 0.5, 0), fmt(val)
+            pcall(cb, val)
+        end
+        local dg = false
+        tr.InputBegan:Connect(function(i) if i.UserInputType == M1 or i.UserInputType == T then dg = true; sp((i.Position.X - tr.AbsolutePosition.X) / tr.AbsoluteSize.X) end end)
+        UIS.InputEnded:Connect(function(i) if i.UserInputType == M1 or i.UserInputType == T then dg = false end end)
+        UIS.InputChanged:Connect(function(i) if dg and (i.UserInputType == MM or i.UserInputType == T) then sp((i.Position.X - tr.AbsolutePosition.X) / tr.AbsoluteSize.X) end end)
+    end
+
+    local function bt(par, txt, bg, tc, ord, cb)
+        local b = Instance.new("TextButton", par)
+        b.Size, b.BackgroundColor3, b.LayoutOrder, b.Text, b.TextColor3, b.TextSize = U(1, -4, 0, 34), bg, ord, txt, tc, 12
+        applyFont(b, true); corner(b, 0, 9)
+        b.MouseButton1Click:Connect(function() clk(); pcall(cb, b) end)
+        return b
+    end
+
+    -- Настройки мира и визуала
+    local origL = {
+        ClockTime = Lighting.ClockTime,
+        Brightness = Lighting.Brightness,
+        Ambient = Lighting.Ambient,
+        OutdoorAmbient = Lighting.OutdoorAmbient,
+        ExposureCompensation = Lighting.ExposureCompensation,
+        FogStart = Lighting.FogStart,
+        FogEnd = Lighting.FogEnd,
+        FogColor = Lighting.FogColor,
+    }
+    local atmo = Lighting:FindFirstChildOfClass("Atmosphere") or mk("Atmosphere", "Frost_Atmo", Lighting)
+    local origA = {
+        Density = atmo.Density,
+        Offset = atmo.Offset,
+        Color = atmo.Color,
+        Decay = atmo.Decay,
+        Glare = atmo.Glare,
+        Haze = atmo.Haze,
+    }
+    local origFOV = workspace.CurrentCamera and workspace.CurrentCamera.FieldOfView or 70
+    local bloom = mk("BloomEffect", "Frost_Bloom", Lighting)
+    local cc = mk("ColorCorrectionEffect", "Frost_CC", Lighting)
+    local clouds = Terrain and (Terrain:FindFirstChildOfClass("Clouds") or mk("Clouds", "Frost_Clouds", Terrain))
+
+    local pBox = Instance.new("Part")
+    pBox.Name = "DeltaV4_SnowBox"
+    pBox.Size = Vector3.new(28, 18, 28)
+    pBox.Anchored, pBox.CanCollide, pBox.CanQuery, pBox.CanTouch, pBox.Transparency = true, false, false, false, 1
+    pBox.Parent = workspace
+
+    local em = Instance.new("ParticleEmitter", pBox)
+    em.LightEmission, em.LightInfluence, em.LockedToPart = 1, 0, false
+    em.Color = ColorSequence.new(C(245, 250, 255), C(190, 225, 255))
+    em.Size = NumberSequence.new(0.24, 0.12)
+    em.Rate = 95
+    em.Lifetime = NumberRange.new(2.5, 4.2)
+    em.Speed = NumberRange.new(4, 7)
+    em.Acceleration = Vector3.new(2.5, -8, 1)
+
+    local ringColors = {
+        { "Ледяной", C(125, 211, 252) },
+        { "Белый", C(245, 250, 255) },
+        { "Фиолетовый", C(167, 139, 250) },
+        { "Бирюзовый", C(45, 212, 191) },
+    }
+
+    local charObjs, stateConn = {}, nil
+    local function clearCharObjs()
+        for _, v in ipairs(charObjs) do
+            if v and v.Parent then v:Destroy() end
+        end
+        table.clear(charObjs)
+    end
+
+    local function spawnJumpRings(pos)
+        local col = ringColors[st.rCol][2]
+        for i = 1, 3 do
+            task.delay((i - 1) * 0.08, function()
+                local p = Instance.new("Part")
+                p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Transparency = true, false, false, false, 1
+                p.Size, p.CFrame, p.Parent = Vector3.new(1.2, 0.05, 1.2), CFrame.new(pos), workspace
+
+                local sg = Instance.new("SurfaceGui", p)
+                sg.Face, sg.LightInfluence, sg.Brightness = Enum.NormalId.Top, 0, 2
+                sg.SizingMode, sg.CanvasSize = Enum.SurfaceGuiSizingMode.FixedSize, Vector2.new(200, 200)
+
+                local fr = Instance.new("Frame", sg)
+                fr.Size, fr.Position, fr.BackgroundTransparency = U(0.9, 0, 0.9, 0), U(0.05, 0, 0.05, 0), 1
+                corner(fr, 1, 0)
+
+                local sk = Instance.new("UIStroke", fr)
+                sk.Thickness, sk.Color, sk.Transparency = 3.5, col, 0.05
+
+                local targetSize = st.rSize * (0.72 + i * 0.14)
+                TweenService:Create(p, TweenInfo.new(0.48, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                    Size = Vector3.new(targetSize, 0.05, targetSize)
+                }):Play()
+                TweenService:Create(sk, TweenInfo.new(0.48, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                    Transparency = 1
+                }):Play()
+                task.delay(0.52, function()
+                    if p and p.Parent then p:Destroy() end
+                end)
+            end)
+        end
+    end
+
+    local function create3DHalo(char, head)
+        if not head or not head:IsA("BasePart") then return end
+        local model = Instance.new("Model")
+        model.Name = "Frost_3DHalo"
+        model.Parent = char
+
+        local centerCF = head.CFrame * CFrame.new(0, 1.32, 0)
+        local radius = 0.92
+        local segCount = 16
+
+        local hubPart = Instance.new("Part")
+        hubPart.Size = Vector3.new(0.1, 0.1, 0.1)
+        hubPart.CFrame = centerCF
+        hubPart.Transparency = 1
+        hubPart.CanCollide, hubPart.CanQuery, hubPart.CanTouch, hubPart.Massless = false, false, false, true
+        hubPart.Parent = model
+
+        local light = Instance.new("PointLight", hubPart)
+        light.Color = C(255, 255, 255)
+        light.Range = 7
+        light.Brightness = 0.7
+
+        local headWeld = Instance.new("WeldConstraint", hubPart)
+        headWeld.Part0, headWeld.Part1 = head, hubPart
+
+        for i = 1, segCount do
+            local ang = (i / segCount) * math.pi * 2
+            local seg = Instance.new("Part")
+            seg.Material = Enum.Material.Neon
+            seg.Color = C(255, 255, 255)
+            seg.Size = Vector3.new(0.065, 0.065, 0.39)
+            seg.CFrame = centerCF * CFrame.new(math.cos(ang) * radius, 0, math.sin(ang) * radius) * CFrame.Angles(0, -ang, 0)
+            seg.CanCollide, seg.CanQuery, seg.CanTouch, seg.Massless = false, false, false, true
+            seg.CastShadow = false
+            seg.Parent = model
+
+            local w = Instance.new("WeldConstraint", seg)
+            w.Part0, w.Part1 = hubPart, seg
+        end
+
+        table.insert(charObjs, model)
+    end
+
+    local function setupChar()
+        clearCharObjs()
+        if stateConn then stateConn:Disconnect(); stateConn = nil end
+        local char = LP.Character
+        if not char then return end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        local head = char:FindFirstChild("Head")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not root then return end
+
+        if st.trail and st.winter then
+            local a0 = Instance.new("Attachment", root); a0.Position = Vector3.new(0, 0.8, 0)
+            local a1 = Instance.new("Attachment", root); a1.Position = Vector3.new(0, -0.8, 0)
+            local tr = Instance.new("Trail", root)
+            tr.Attachment0, tr.Attachment1, tr.LightEmission, tr.Lifetime = a0, a1, 1, 0.4
+            tr.Color = ColorSequence.new(C(255, 255, 255), C(115, 205, 255))
+            tr.Transparency = NumberSequence.new(0.15, 1)
+            tr.WidthScale = NumberSequence.new(1, 0)
+            table.insert(charObjs, a0)
+            table.insert(charObjs, a1)
+            table.insert(charObjs, tr)
+        end
+
+  
